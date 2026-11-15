@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>這個班｜訓練家 RFID 出席與歷程系統</title>
+  <style>
+    :root {
+      --primary: #ef5350;
+      --primary-dark: #c62828;
+      --secondary: #3b4cca;
+      --accent: #ffde00;
+      --bg: #f0f4f8;
+      --card-bg: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+
+    /* 頂部寶可夢圖鑑風格導覽列 */
+    header {
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: white;
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 4px 12px rgba(239, 83, 80, 0.3);
+      border-bottom: 5px solid #222;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .pokeball-lens {
+      width: 36px; height: 36px; border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #60a5fa, #1d4ed8);
+      border: 4px solid white; box-shadow: 0 0 10px rgba(96, 165, 250, 0.8);
+    }
+    .brand h1 { font-size: 1.5rem; letter-spacing: 2px; }
+    nav { display: flex; gap: 10px; }
+    nav button {
+      background: rgba(255,255,255,0.15); border: 2px solid rgba(255,255,255,0.4);
+      color: white; padding: 8px 16px; border-radius: 20px; cursor: pointer;
+      font-weight: bold; transition: 0.2s;
+    }
+    nav button.active, nav button:hover {
+      background: var(--accent); color: #222; border-color: #222;
+    }
+
+    main { max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+    .view { display: none; animation: fadeIn 0.3s ease; }
+    .view.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* 感應終端機區塊 */
+    .terminal-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 1.5rem; }
+    @media (max-width: 768px) { .terminal-grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card-bg); border-radius: 16px; padding: 1.5rem;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.06); border: 2px solid #e2e8f0;
+    }
+    .scanner-box {
+      text-align: center; padding: 2rem 1rem; border: 3px dashed var(--secondary);
+      border-radius: 14px; background: #f8fafc; margin-top: 1rem; position: relative;
+    }
+    .rfid-wave {
+      width: 80px; height: 80px; margin: 0 auto 1rem; border-radius: 50%;
+      background: var(--secondary); color: white; display: flex; align-items: center;
+      justify-content: center; font-size: 2rem; animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(59, 76, 202, 0.6); }
+      70% { box-shadow: 0 0 0 20px rgba(59, 76, 202, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(59, 76, 202, 0); }
+    }
+
+    input, select {
+      width: 100%; padding: 10px 14px; border: 2px solid #cbd5e1;
+      border-radius: 10px; font-size: 1rem; margin-top: 6px; margin-bottom: 12px;
+    }
+    .btn {
+      background: var(--secondary); color: white; border: none; padding: 10px 18px;
+      border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 0.95rem;
+      transition: 0.2s; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    .btn-arduino { background: #00979d; }
+    .btn-success { background: #10b981; }
+
+    /* 刷卡即時回饋卡片 */
+    .scan-toast {
+      margin-top: 1rem; padding: 1rem; border-radius: 12px; font-weight: bold;
+      display: none; align-items: center; justify-content: space-between;
+    }
+    .scan-toast.in { display: flex; background: #dcfce7; color: #166534; border: 2px solid #22c55e; }
+    .scan-toast.out { display: flex; background: #fef3c7; color: #92400e; border: 2px solid #f59e0b; }
+    .scan-toast.err { display: flex; background: #fee2e2; color: #991b1b; border: 2px solid #ef4444; }
+
+    /* 訓練家護照 (Trainer Passport) */
+    .passport-card {
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      color: white; border-radius: 20px; padding: 2rem; position: relative;
+      overflow: hidden; border: 4px solid var(--accent);
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25);
+    }
+    .passport-header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 2px solid rgba(255,255,255,0.15); padding-bottom: 1.2rem; margin-bottom: 1.5rem;
+    }
+    .trainer-avatar {
+      width: 72px; height: 72px; border-radius: 50%; background: var(--accent);
+      color: #1e293b; font-size: 2rem; font-weight: 900; display: flex;
+      align-items: center; justify-content: center; border: 3px solid white;
+    }
+    .badge-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem;
+    }
+    .attr-badge {
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 14px; padding: 1.2rem; transition: 0.25s;
+    }
+    .attr-badge:hover { transform: translateY(-4px); background: rgba(255,255,255,0.14); }
+    .attr-count { font-size: 2.2rem; font-weight: 900; color: var(--accent); margin: 6px 0; }
+    .progress-bar {
+      height: 8px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden; margin-top: 8px;
+    }
+    .progress-fill { height: 100%; background: var(--accent); transition: width 0.5s ease; }
+
+    /* 紀錄列表 */
+    .log-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0; border-bottom: 1px solid #e2e8f0; font-size: 0.92rem;
+    }
+    .tag { padding: 3px 10px; border-radius: 12px; font-size: 0.8rem; font-weight: bold; }
+    .tag-in { background: #dcfce7; color: #166534; }
+    .tag-out { background: #fef3c7; color: #92400e; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="pokeball-lens"></div>
+    <div>
+      <h1>這個班｜TRAINER OS</h1>
+      <small id="connStatus">🟢 系統就緒（Demo 展示模式）</small>
+    </div>
+  </div>
+  <nav>
+    <button class="active" onclick="switchTab('terminal', this)">📡 RFID 簽到終端</button>
+    <button onclick="switchTab('passport', this)">🪪 訓練家護照</button>
+    <button onclick="switchTab('admin', this)">⚙️ 班務與卡片綁定</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 視圖 1：RFID 刷卡簽到退終端 -->
+  <section id="view-terminal" class="view active">
+    <div class="terminal-grid">
+      <div class="card">
+        <h2>1. 選擇當前道館活動</h2>
+        <select id="activeActivitySelect"></select>
+
+        <div class="scanner-box">
+          <div class="rfid-wave">📶</div>
+          <h3>請感應訓練家 RFID 晶片卡</h3>
+          <p style="color: var(--muted); font-size: 0.9rem; margin: 6px 0 14px;">
+            支援 USB 讀卡機自動輸入，或直接連接 Arduino 序列埠
+          </p>
+          
+          <div style="display: flex; gap: 8px; max-width: 360px; margin: 0 auto;">
+            <input type="text" id="rfidInput" placeholder="點擊此處感應或輸入卡號 (如: A1B2C3D4)" autofocus>
+            <button class="btn" onclick="triggerManualScan()">感應</button>
+          </div>
+
+          <div style="margin-top: 12px;">
+            <button class="btn btn-arduino" onclick="connectArduinoSerial()">🔌 連接 Arduino (Web Serial)</button>
+          </div>
+        </div>
+
+        <div id="scanToast" class="scan-toast"></div>
+      </div>
+
+      <div class="card">
+        <h2>🕒 即時簽到 / 簽退動態</h2>
+        <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 10px;">
+          首次刷卡為「簽到」，再次刷卡自動判定為「簽退」
+        </p>
+        <div id="liveLogs"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 視圖 2：訓練家護照 -->
+  <section id="view-passport" class="view">
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <label><strong>🔍 檢視訓練家護照（選擇成員）：</strong></label>
+      <select id="passportMemberSelect" onchange="renderPassport()"></select>
+    </div>
+
+    <div class="passport-card" id="passportContainer">
+      <div class="passport-header">
+        <div style="display: flex; align-items: center; gap: 16px;">
+          <div class="trainer-avatar" id="ppAvatar">小</div>
+          <div>
+            <span style="background: var(--accent); color: #111; padding: 2px 10px; border-radius: 8px; font-size: 0.8rem; font-weight: bold;" id="ppRole">訓練家</span>
+            <h2 style="font-size: 1.8rem; margin-top: 4px;" id="ppName">載入中...</h2>
+            <small style="color: #94a3b8;" id="ppMeta">ID: --- ｜ 卡號: ---</small>
+          </div>
+        </div>
+        <div style="text-align: right;">
+          <div style="font-size: 0.85rem; color: #94a3b8;">累計冒險出勤</div>
+          <div style="font-size: 2.5rem; font-weight: 900; color: var(--accent);" id="ppTotal">0</div>
+        </div>
+      </div>
+
+      <h3 style="margin-bottom: 1rem; color: #e2e8f0;">🏅 各屬性道館歷程徽章</h3>
+      <div class="badge-grid" id="ppBadges"></div>
+    </div>
+  </section>
+
+  <!-- 視圖 3：班務管理 (CRUD) -->
+  <section id="view-admin" class="view">
+    <div class="terminal-grid">
+      <div class="card">
+        <h2>➕ 註冊新訓練家 & 綁定 RFID 卡</h2>
+        <label>訓練家姓名</label>
+        <input type="text" id="newMemberName" placeholder="例如：小智">
+        <label>角色身分</label>
+        <select id="newMemberRole">
+          <option value="訓練家">訓練家 (學生)</option>
+          <option value="道館館主">道館館主 (幹部/老師)</option>
+        </select>
+        <label>RFID 晶片卡號</label>
+        <input type="text" id="newMemberCard" placeholder="感應卡片或輸入 UID">
+        <button class="btn btn-success" onclick="createMember()">儲存至 Google Sheets</button>
+      </div>
+
+      <div class="card">
+        <h2>📅 建立新屬性活動</h2>
+        <label>活動名稱</label>
+        <input type="text" id="newActName" placeholder="例如：Arduino 感測器實作">
+        <label>所屬屬性 (ClassID)</label>
+        <select id="newActClass"></select>
+        <label>起始時間</label>
+        <input type="datetime-local" id="newActStart">
+        <label>結束時間</label>
+        <input type="datetime-local" id="newActEnd">
+        <button class="btn" onclick="createActivity()">建立活動</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  // ==========================================
+  // 1. 設定區：請填入您的 Google Apps Script 網址
+  // ==========================================
+  const WEB_APP_URL = ""; // 例如 "https://script.google.com/macros/s/AKfycb.../exec"
+
+  // 預設展示資料（當未填入 WEB_APP_URL 時自動啟用，方便直接測試）
+  let db = {
+    members: [
+      { memberID: 'TR-001', 姓名: '小智', 角色: '訓練家', 卡號: 'A1B2C3D4' },
+      { memberID: 'TR-002', 姓名: '小霞', 角色: '道館館主', 卡號: '11223344' },
+      { memberID: 'TR-003', 姓名: '小剛', 角色: '訓練家', 卡號: '99887766' }
+    ],
+    classes: [
+      { ClassID: 'CLS-FIRE', 名稱: '🔥 實作與創客', 介紹: '硬體焊接、Arduino 與機構設計' },
+      { ClassID: 'CLS-WATER', 名稱: '💧 程式與邏輯', 介紹: '演算法、前後端開發與資料處理' },
+      { ClassID: 'CLS-GRASS', 名稱: '🌿 團隊與溝通', 介紹: '專題發表、班會討論與協作任務' },
+      { ClassID: 'CLS-ELEC', 名稱: '⚡ 競賽與挑戰', 介紹: '黑客松、限時解題與跨班對抗' }
+    ],
+    activities: [
+      { ActivityID: 'ACT-101', 名稱: 'RFID 門禁系統開發', ClassID: 'CLS-FIRE', 起始時間: '2026-11-15 18:00', 結束時間: '2026-11-15 21:00' },
+      { ActivityID: 'ACT-102', 名稱: 'GAS API 串接工作坊', ClassID: 'CLS-WATER', 起始時間: '2026-11-16 18:00', 結束時間: '2026-11-16 21:00' },
+      { ActivityID: 'ACT-103', 名稱: '期末專題提案發表', ClassID: 'CLS-GRASS', 起始時間: '2026-11-18 19:00', 結束時間: '2026-11-18 21:00' }
+    ],
+    logs: [
+      { logID: 'LOG-001', memberID: 'TR-001', ActivityID: 'ACT-101', 時間: '2026-11-15 18:02:10', 狀態: '簽到' },
+      { logID: 'LOG-002', memberID: 'TR-001', ActivityID: 'ACT-102', 時間: '2026-11-15 18:05:00', 狀態: '簽到' }
+    ]
+  };
+
+  // 初始化載入
+  window.onload = async () => {
+    if (WEB_APP_URL) {
+      document.getElementById('connStatus').innerText = '🔄 正在同步 Google Sheets 資料庫...';
+      try {
+        const res = await fetch(`${WEB_APP_URL}?action=init`);
+        const data = await res.json();
+        if (data.status === 'success') {
+          db = data;
+          document.getElementById('connStatus').innerText = '🟢 已連線至 Google Sheets';
+        }
+      } catch (e) {
+        document.getElementById('connStatus').innerText = '🔴 連線失敗，切換至本機模式';
+      }
+    }
+    populateUI();
+  };
+
+  function populateUI() {
+    // 填充活動選單
+    const actSel = document.getElementById('activeActivitySelect');
+    actSel.innerHTML = db.activities.map(a => `<option value="${a.ActivityID}">[${a.ActivityID}] ${a.名稱}</option>`).join('');
+
+    // 填充屬性選單
+    const clsSel = document.getElementById('newActClass');
+    clsSel.innerHTML = db.classes.map(c => `<option value="${c.ClassID}">${c.名稱} (${c.ClassID})</option>`).join('');
+
+    // 填充訓練家護照選單
+    const memSel = document.getElementById('passportMemberSelect');
+    memSel.innerHTML = db.members.map(m => `<option value="${m.memberID}">${m.姓名} (${m.memberID})</option>`).join('');
+
+    renderLogs();
+    renderPassport();
+  }
+
+  // 分頁切換
+  function switchTab(tabId, btn) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.getElementById(`view-${tabId}`).classList.add('active');
+    btn.classList.add('active');
+    if (tabId === 'passport') renderPassport();
+  }
+
+  // 監聽 Enter 鍵（支援 USB 鍵盤模擬型 RFID 讀卡機）
+  document.getElementById('rfidInput').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') triggerManualScan();
+  });
+
+  function triggerManualScan() {
+    const input = document.getElementById('rfidInput');
+    const cardID = input.value.trim();
+    if (!cardID) return;
+    processRfidScan(cardID);
+    input.value = '';
+    input.focus();
+  }
+
+  // 連接 Arduino 序列埠 (Web Serial API)
+  async function connectArduinoSerial() {
+    if (!('serial' in navigator)) {
+      alert('您的瀏覽器不支援 Web Serial API，請使用 Chrome 或 Edge 瀏覽器。');
+      return;
+    }
+    try {
+      const port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 9600 });
+      document.getElementById('connStatus').innerText = '🔌 Arduino RFID 讀卡機已連線';
+
+      const textDecoder = new TextDecoderStream();
+      port.readable.pipeTo(textDecoder.writable);
+      const reader = textDecoder.readable.getReader();
+
+      let buffer = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        if (buffer.includes('\n')) {
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+          const cardUID = lines[0].trim();
+          if (cardUID) processRfidScan(cardUID);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  // 核心刷卡處理（簽到 / 簽退）
+  async function processRfidScan(cardID) {
+    const activityID = document.getElementById('activeActivitySelect').value;
+    const toast = document.getElementById('scanToast');
+
+    if (WEB_APP_URL) {
+      const res = await fetch(WEB_APP_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'rfid_scan', cardID, activityID })
+      });
+      const data = await res.json();
+      showToast(data);
+      if (data.status === 'success') {
+        db.logs.push({ logID: data.logID, memberID: data.trainer.memberID, ActivityID: activityID, 時間: data.time, 狀態: data.scanType });
+        renderLogs();
+      }
+    } else {
+      // Demo 模式本地運算
+      const trainer = db.members.find(m => String(m.卡號) === String(cardID));
+      if (!trainer) {
+        showToast({ status: 'error', message: `❌ 未註冊的晶片卡號：${cardID}` });
+        return;
+      }
+      const userLogs = db.logs.filter(l => l.memberID === trainer.memberID && l.ActivityID === activityID);
+      const scanType = (userLogs.length > 0 && userLogs[userLogs.length - 1].狀態 === '簽到') ? '簽退' : '簽到';
+      const now = new Date().toLocaleString('zh-TW', { hour12: false });
+
+      db.logs.push({ logID: 'LOG-' + Date.now().toString().slice(-4), memberID: trainer.memberID, ActivityID: activityID, 時間: now, 狀態: scanType });
+      showToast({ status: 'success', scanType, trainer, time: now, message: `${trainer.姓名} ${scanType}成功！` });
+      renderLogs();
+    }
+  }
+
+  function showToast(data) {
+    const toast = document.getElementById('scanToast');
+    toast.className = 'scan-toast';
+    if (data.status === 'error') {
+      toast.classList.add('err');
+      toast.innerHTML = `<span>${data.message}</span>`;
+    } else {
+      toast.classList.add(data.scanType === '簽到' ? 'in' : 'out');
+      toast.innerHTML = `<span>🎉 ${data.message}</span><small>${data.time}</small>`;
+    }
+  }
+
+  function renderLogs() {
+    const container = document.getElementById('liveLogs');
+    const recent = [...db.logs].reverse().slice(0, 8);
+    container.innerHTML = recent.map(l => {
+      const m = db.members.find(x => x.memberID === l.memberID) || { 姓名: l.memberID };
+      const act = db.activities.find(x => x.ActivityID === l.ActivityID) || { 名稱: l.ActivityID };
+      const isIn = (l.狀態 || '簽到') === '簽到';
+      return `
+        <div class="log-item">
+          <div>
+            <strong>${m.姓名}</strong> <span style="color:var(--muted)">@ ${act.名稱}</span><br>
+            <small style="color:var(--muted)">${l.時間 || ''}</small>
+          </div>
+          <span class="tag ${isIn ? 'tag-in' : 'tag-out'}">${l.狀態 || '簽到'}</span>
+        </div>`;
+    }).join('');
+  }
+
+  // 渲染訓練家護照
+  function renderPassport() {
+    const memberID = document.getElementById('passportMemberSelect').value;
+    const trainer = db.members.find(m => m.memberID === memberID);
+    if (!trainer) return;
+
+    document.getElementById('ppAvatar').innerText = trainer.姓名.charAt(0);
+    document.getElementById('ppName').innerText = trainer.姓名;
+    document.getElementById('ppRole').innerText = trainer.角色;
+    document.getElementById('ppMeta').innerText = `訓練家編號: ${trainer.memberID} ｜ 綁定晶片: ${trainer.卡號}`;
+
+    // 僅計算「簽到」次數作為活動參與次數
+    const validLogs = db.logs.filter(l => l.memberID === memberID && (l.狀態 === '簽到' || !l.狀態));
+    document.getElementById('ppTotal').innerText = validLogs.length;
+
+    const badgeHTML = db.classes.map(cls => {
+      const count = validLogs.filter(l => {
+        const act = db.activities.find(a => a.ActivityID === l.ActivityID);
+        return act && act.ClassID === cls.ClassID;
+      }).length;
+
+      // 假設每 5 次升一級道館徽章進度
+      const pct = Math.min((count / 5) * 100, 100);
+      return `
+        <div class="attr-badge">
+          <div style="font-weight:bold; font-size:1.05rem;">${cls.名稱}</div>
+          <div class="attr-count">${count} <span style="font-size:0.9rem; color:#cbd5e1;">次參與</span></div>
+          <div style="font-size:0.8rem; color:#94a3b8; min-height:36px;">${cls.介紹}</div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+        </div>`;
+    }).join('');
+
+    document.getElementById('ppBadges').innerHTML = badgeHTML;
+  }
+
+  // CRUD：新增成員與活動
+  async function createMember() {
+    const name = document.getElementById('newMemberName').value.trim();
+    const role = document.getElementById('newMemberRole').value;
+    const cardID = document.getElementById('newMemberCard').value.trim();
+    if (!name || !cardID) return alert('請填寫姓名與卡號');
+
+    if (WEB_APP_URL) {
+      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_member', name, role, cardID }) });
+    }
+    db.members.push({ memberID: 'TR-' + Date.now().toString().slice(-3), 姓名: name, 角色: role, 卡號: cardID });
+    populateUI();
+    alert(`訓練家「${name}」註冊完成！`);
+  }
+
+  async function createActivity() {
+    const name = document.getElementById('newActName').value.trim();
+    const classID = document.getElementById('newActClass').value;
+    const startTime = document.getElementById('newActStart').value;
+    const endTime = document.getElementById('newActEnd').value;
+    if (!name) return alert('請填寫活動名稱');
+
+    if (WEB_APP_URL) {
+      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_activity', name, classID, startTime, endTime }) });
+    }
+    db.activities.push({ ActivityID: 'ACT-' + Date.now().toString().slice(-3), 名稱: name, ClassID: classID, 起始時間: startTime, 結束時間: endTime });
+    populateUI();
+    alert(`活動「${name}」已建立！`);
+  }
+</script>
+</body>
+</html>
