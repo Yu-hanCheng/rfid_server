@@ -500,6 +500,35 @@
     populateUI();
     alert(`活動「${name}」已建立！`);
   }
+  // 每 4 秒向 Google Sheets 同步最新刷卡紀錄，實現無線讀卡機即時連動看板
+let lastKnownLogCount = 0;
+
+setInterval(async () => {
+  if (!WEB_APP_URL) return;
+  try {
+    const res = await fetch(`${WEB_APP_URL}?action=init`);
+    const data = await res.json();
+    if (data.status === 'success') {
+      // 偵測到有新刷卡紀錄進來
+      if (lastKnownLogCount > 0 && data.logs.length > lastKnownLogCount) {
+        const latestLog = data.logs[data.logs.length - 1];
+        const trainer = data.members.find(m => m.memberID === latestLog.memberID);
+        const name = trainer ? trainer.姓名 : latestLog.memberID;
+        showToast({
+          status: 'success',
+          scanType: latestLog.狀態 || '簽到',
+          time: latestLog.時間,
+          message: `📡 無線感應：${name} ${latestLog.狀態 || '簽到'}成功！`
+        });
+      }
+      lastKnownLogCount = data.logs.length;
+      db = data;
+      renderLogs();
+    }
+  } catch (e) {
+    console.warn('背景同步略過', e);
+  }
+}, 4000);
 </script>
 </body>
 </html>
