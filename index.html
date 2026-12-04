@@ -272,15 +272,16 @@
   const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw8iruS2IhUQq2KLUEoSueC8JsuxyL0rt_bCxHH6C9ikgjuVRr2oGPxM6ifX5S-TR8u-g/exec"; // 例如 "https://script.google.com/macros/s/AKfycb.../exec"
 
   let currentTab = 'terminal';
-  let lastKnownLogCount = 0;
+  let lastKnownLogID = '';
   let lastHandledUnregTime = 0;
+  let isPolling = false; // 防止網路慢時請求重疊塞車
 
-  // 預設展示資料（未填入 WEB_APP_URL 時自動啟用）
-  let db = {
+  // 預設資料（或優先從瀏覽器快取秒開）
+  const cachedDB = localStorage.getItem('THIS_CLASS_DB');
+  let db = cachedDB ? JSON.parse(cachedDB) : {
     members: [
       { memberID: 'TR-001', 姓名: '小智', 角色: '訓練家', 卡號: 'A1B2C3D4' },
-      { memberID: 'TR-002', 姓名: '小霞', 角色: '道館館主', 卡號: '11223344' },
-      { memberID: 'TR-003', 姓名: '小剛', 角色: '訓練家', 卡號: '99887766' }
+      { memberID: 'TR-002', 姓名: '小霞', 角色: '道館館主', 卡號: '11223344' }
     ],
     classes: [
       { ClassID: 'CLS-FIRE', 名稱: '🔥 實作與創客', 介紹: '硬體焊接、Arduino 與機構設計' },
@@ -289,52 +290,80 @@
       { ClassID: 'CLS-ELEC', 名稱: '⚡ 競賽與挑戰', 介紹: '黑客松、限時解題與跨班對抗' }
     ],
     activities: [
-      { ActivityID: 'ACT-101', 名稱: 'RFID 門禁系統開發', ClassID: 'CLS-FIRE', 起始時間: '2026-11-15 18:00', 結束時間: '2026-11-15 21:00' },
-      { ActivityID: 'ACT-102', 名稱: 'GAS API 串接工作坊', ClassID: 'CLS-WATER', 起始時間: '2026-11-16 18:00', 結束時間: '2026-11-16 21:00' },
-      { ActivityID: 'ACT-103', 名稱: '期末專題提案發表', ClassID: 'CLS-GRASS', 起始時間: '2026-11-18 19:00', 結束時間: '2026-11-18 21:00' }
+      { ActivityID: 'ACT-101', 名稱: 'RFID 門禁系統開發', ClassID: 'CLS-FIRE', 起始時間: '2026-12-04 18:00', 結束時間: '2026-12-04 22:00' }
     ],
-    logs: [
-      { logID: 'LOG-001', memberID: 'TR-001', ActivityID: 'ACT-101', 時間: '2026-11-15 18:02:10', 狀態: '簽到' }
-    ]
+    logs: []
   };
 
+  // 台灣時間格式化
+  function formatTaipeiTime(rawTime) {
+    if (!rawTime) return '';
+    const date = new Date(rawTime);
+    if (isNaN(date.getTime())) return rawTime;
+    return date.toLocaleString('zh-TW', {
+      timeZone: 'Asia/Taipei', hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+  }
+
+  // 網頁開啟瞬間：先用快取 0 秒渲染，再背景同步完整資料
   window.onload = async () => {
-    if (WEB_APP_URL) {
-      document.getElementById('connStatus').innerText = '🔄 正在同步 Google Sheets 資料庫...';
-      await syncFromCloud(true);
+    if (db.logs.length > 0) {
+      lastKnownLogID = db.logs[db.logs.length - 1].logID;
     }
     populateUI();
+
+    if (WEB_APP_URL) {
+      document.getElementById('connStatus').innerText = '⚡ 同步最新雲端資料...';
+      await fullSyncFromCloud();
+      // 啟動 1.2 秒極速輕量輪詢
+      setInterval(fastPollCloud, 1200);
+    }
   };
 
-  // 每 3 秒自動輪詢雲端資料（實現無線讀卡機即時連動 + 註冊自動填卡號）
-  setInterval(() => {
-    if (WEB_APP_URL) syncFromCloud(false);
-  }, 3000);
-
-  async function syncFromCloud(isInitial) {
+  // 完整同步（僅在剛開網頁或新增成員/活動時執行）
+  async function fullSyncFromCloud() {
     try {
       const res = await fetch(`${WEB_APP_URL}?action=init`);
       const data = await res.json();
+      if (data.status === 'success') {
+        db = data;
+        localStorage.setItem('THIS_CLASS_DB', JSON.stringify(db)); // 存入本地快取
+        if (db.logs.length > 0) {
+          lastKnownLogID = db.logs[db.logs.length - 1].logID;
+        }
+        const prevMemberVal = document.getElementById('passportMemberSelect').value;
+        populateUI(prevMemberVal);
+        document.getElementById('connStatus').innerText = '🟢 極速連線中（1.2s 即時同步）';
+      }
+    } catch (e) {
+      document.getElementById('connStatus').innerText = '🔴 連線異常（使用快取資料）';
+    }
+  }
+
+  // 【極速輪詢】每 1.2 秒只抓最後一筆動態，體感零延遲
+  async function fastPollCloud() {
+    if (isPolling || !WEB_APP_URL) return;
+    isPolling = true;
+    try {
+      const res = await fetch(`${WEB_APP_URL}?action=poll`);
+      const data = await res.json();
       if (data.status !== 'success') return;
 
-      document.getElementById('connStatus').innerText = '🟢 已連線至 Google Sheets（IoT 即時同步中）';
-
-      // 【智慧分流 A】偵測到無線讀卡機刷了一張「未註冊的新卡」
+      // 1. 檢查是否有未註冊新卡刷入
       if (data.unregisteredCard) {
         const unreg = JSON.parse(data.unregisteredCard);
         if (unreg.timestamp > lastHandledUnregTime) {
           lastHandledUnregTime = unreg.timestamp;
-
           if (currentTab === 'admin') {
-            // 正在註冊頁面 -> 自動填入卡號欄位並閃爍提示
             const cardInput = document.getElementById('newMemberCard');
             cardInput.value = unreg.cardID;
             cardInput.style.backgroundColor = '#fef08a';
-            setTimeout(() => cardInput.style.backgroundColor = '', 1200);
+            setTimeout(() => cardInput.style.backgroundColor = '', 1000);
             document.getElementById('newMemberName').focus();
-          } else if (!isInitial) {
-            // 在其他頁面刷到新卡 -> 詢問是否跳轉去註冊
-            if (confirm(`🆕 無線讀卡機偵測到未註冊卡片 [${unreg.cardID}]！\n是否立即前往註冊新訓練家？`)) {
+          } else {
+            if (confirm(`🆕 無線讀卡機偵測到未註冊卡片 [${unreg.cardID}]！\n是否立即前往註冊？`)) {
               switchTab('admin', document.getElementById('nav-admin'));
               document.getElementById('newMemberCard').value = unreg.cardID;
               document.getElementById('newMemberName').focus();
@@ -343,25 +372,28 @@
         }
       }
 
-      // 【智慧分流 B】偵測到已註冊卡片的「簽到 / 簽退」新紀錄
-      if (!isInitial && lastKnownLogCount > 0 && data.logs.length > lastKnownLogCount) {
-        const latestLog = data.logs[data.logs.length - 1];
-        const trainer = data.members.find(m => m.memberID === latestLog.memberID);
-        const name = trainer ? trainer.姓名 : latestLog.memberID;
+      // 2. 比對最新一筆 logID，若有新刷卡立刻更新畫面！
+      if (data.latestLog && data.latestLog.logID !== lastKnownLogID) {
+        lastKnownLogID = data.latestLog.logID;
+        db.logs.push(data.latestLog);
+        localStorage.setItem('THIS_CLASS_DB', JSON.stringify(db));
+
+        const trainer = db.members.find(m => m.memberID === data.latestLog.memberID);
+        const name = trainer ? trainer.姓名 : data.latestLog.memberID;
+        
         showToast({
           status: 'success',
-          scanType: latestLog.狀態 || '簽到',
-          time: latestLog.時間,
-          message: `📡 無線感應：${name} ${latestLog.狀態 || '簽到'}成功！`
+          scanType: data.latestLog.狀態,
+          time: data.latestLog.時間,
+          message: `📡 無線感應：${name} ${data.latestLog.狀態}成功！`
         });
+        renderLogs();
+        if (currentTab === 'passport') renderPassport();
       }
-
-      lastKnownLogCount = data.logs.length;
-      const prevMemberVal = document.getElementById('passportMemberSelect').value;
-      db = data;
-      populateUI(prevMemberVal);
     } catch (e) {
-      if (isInitial) document.getElementById('connStatus').innerText = '🔴 連線失敗，切換至本機展示模式';
+      // 忽略單次網路波動
+    } finally {
+      isPolling = false;
     }
   }
 
@@ -405,32 +437,38 @@
     input.value = '';
   }
 
+  // 【樂觀更新】手動模擬刷卡：前端 0 秒先跳通知，背景同步寫入雲端
   async function processManualScan(cardID) {
     const activityID = document.getElementById('activeActivitySelect').value;
+    const trainer = db.members.find(m => String(m.卡號).toUpperCase() === cardID);
+
+    if (!trainer) {
+      if (confirm(`🆕 偵測到未註冊卡片 [${cardID}]！是否前往註冊？`)) {
+        switchTab('admin', document.getElementById('nav-admin'));
+        document.getElementById('newMemberCard').value = cardID;
+      }
+      return;
+    }
+
+    const userLogs = db.logs.filter(l => l.memberID === trainer.memberID && l.ActivityID === activityID);
+    const scanType = (userLogs.length > 0 && userLogs[userLogs.length - 1].狀態 === '簽到') ? '簽退' : '簽到';
+    const now = new Date().toISOString();
+    const tempLogID = 'LOG-' + Date.now().toString().slice(-6);
+
+    // 1. 立即更新前端畫面（零等待）
+    lastKnownLogID = tempLogID;
+    db.logs.push({ logID: tempLogID, memberID: trainer.memberID, ActivityID: activityID, 時間: now, 狀態: scanType });
+    showToast({ status: 'success', scanType, time: now, message: `${trainer.姓名} ${scanType}成功！` });
+    renderLogs();
+
+    // 2. 背景寫入 Google Sheets
     if (WEB_APP_URL) {
-      const res = await fetch(WEB_APP_URL, {
+      fetch(WEB_APP_URL, {
         method: 'POST',
         body: JSON.stringify({ action: 'rfid_scan', cardID, activityID })
+      }).then(r => r.json()).then(res => {
+        if (res.logID) lastKnownLogID = res.logID; // 同步正式 logID 避免重複跳通知
       });
-      const data = await res.json();
-      showToast(data);
-      await syncFromCloud(false);
-    } else {
-      const trainer = db.members.find(m => String(m.卡號).toUpperCase() === cardID);
-      if (!trainer) {
-        if (confirm(`🆕 Demo 偵測到未註冊卡片 [${cardID}]！是否前往註冊？`)) {
-          switchTab('admin', document.getElementById('nav-admin'));
-          document.getElementById('newMemberCard').value = cardID;
-        }
-        return;
-      }
-      const userLogs = db.logs.filter(l => l.memberID === trainer.memberID && l.ActivityID === activityID);
-      const scanType = (userLogs.length > 0 && userLogs[userLogs.length - 1].狀態 === '簽到') ? '簽退' : '簽到';
-      const now = new Date().toLocaleString('zh-TW', { hour12: false });
-
-      db.logs.push({ logID: 'LOG-' + Date.now().toString().slice(-4), memberID: trainer.memberID, ActivityID: activityID, 時間: now, 狀態: scanType });
-      showToast({ status: 'success', scanType, time: now, message: `${trainer.姓名} ${scanType}成功！` });
-      renderLogs();
     }
   }
 
@@ -442,7 +480,7 @@
       toast.innerHTML = `<span>❌ ${data.message}</span>`;
     } else {
       toast.classList.add(data.scanType === '簽到' ? 'in' : 'out');
-      toast.innerHTML = `<span>🎉 ${data.message}</span><small>${data.time || ''}</small>`;
+      toast.innerHTML = `<span>🎉 ${data.message}</span><small>${formatTaipeiTime(data.time)}</small>`;
     }
   }
 
@@ -457,7 +495,7 @@
         <div class="log-item">
           <div>
             <strong>${m.姓名}</strong> <span style="color:var(--muted)">@ ${act.名稱}</span><br>
-            <small style="color:var(--muted)">${l.時間 || ''}</small>
+            <small style="color:var(--muted)">${formatTaipeiTime(l.時間)}</small>
           </div>
           <span class="tag ${isIn ? 'tag-in' : 'tag-out'}">${l.狀態 || '簽到'}</span>
         </div>`;
@@ -496,22 +534,26 @@
     document.getElementById('ppBadges').innerHTML = badgeHTML;
   }
 
+  // 【樂觀更新】新增成員瞬間完成 UI 更新，背景同步雲端
   async function createMember() {
     const name = document.getElementById('newMemberName').value.trim();
     const role = document.getElementById('newMemberRole').value;
     const cardID = document.getElementById('newMemberCard').value.trim().toUpperCase();
     if (!name || !cardID) return alert('請填寫姓名與晶片卡號');
 
-    if (WEB_APP_URL) {
-      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_member', name, role, cardID }) });
-      await syncFromCloud(false);
-    } else {
-      db.members.push({ memberID: 'TR-' + Date.now().toString().slice(-3), 姓名: name, 角色: role, 卡號: cardID });
-      populateUI();
-    }
+    const tempID = 'TR-' + Date.now().toString().slice(-4);
+    db.members.push({ memberID: tempID, 姓名: name, 角色: role, 卡號: cardID });
+    localStorage.setItem('THIS_CLASS_DB', JSON.stringify(db));
+    populateUI();
+
     document.getElementById('newMemberName').value = '';
     document.getElementById('newMemberCard').value = '';
     alert(`🎉 訓練家「${name}」已成功綁定卡片 [${cardID}]！`);
+
+    if (WEB_APP_URL) {
+      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_member', name, role, cardID }) });
+      fullSyncFromCloud();
+    }
   }
 
   async function createActivity() {
@@ -521,15 +563,17 @@
     const endTime = document.getElementById('newActEnd').value;
     if (!name) return alert('請填寫活動名稱');
 
-    if (WEB_APP_URL) {
-      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_activity', name, classID, startTime, endTime }) });
-      await syncFromCloud(false);
-    } else {
-      db.activities.push({ ActivityID: 'ACT-' + Date.now().toString().slice(-3), 名稱: name, ClassID: classID, 起始時間: startTime, 結束時間: endTime });
-      populateUI();
-    }
+    db.activities.push({ ActivityID: 'ACT-' + Date.now().toString().slice(-4), 名稱: name, ClassID: classID, 起始時間: startTime, 結束時間: endTime });
+    localStorage.setItem('THIS_CLASS_DB', JSON.stringify(db));
+    populateUI();
+
     document.getElementById('newActName').value = '';
     alert(`📅 活動「${name}」已建立！`);
+
+    if (WEB_APP_URL) {
+      await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ action: 'add_activity', name, classID, startTime, endTime }) });
+      fullSyncFromCloud();
+    }
   }
 </script>
 </body>
